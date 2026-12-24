@@ -8,6 +8,13 @@
 <section class="card"><h2>За месяц</h2><div class="row"><span>Доходы</span><strong class="pos" id="income">0 ₴</strong></div><div class="row"><span>Расходы</span><strong class="neg" id="expense">0 ₴</strong></div><div id="breakdown"></div></section>
 <section class="card"><h2>Операции</h2><div id="history"></div></section>
 <section class="card"><details><summary>Настройки и копия данных</summary><p class="muted">Начальные суммы задаются один раз. Баланс учитывает все записанные операции.</p><form id="settings"><label for="initial">Начальный баланс, ₴</label><input id="initial" type="number" step="0.01" required><label for="reserve">Резерв, ₴</label><input id="reserve" type="number" min="0" step="0.01" required><button class="primary full">Сохранить настройки</button></form><p class="muted">Данные хранятся в этом браузере. Для копии в Telegram нажмите кнопку ниже и выберите «Избранное» в меню Telegram.</p><button class="primary full" id="shareBackup">Поделиться копией для Telegram</button><p id="shareHint" class="muted" role="status"></p><div class="actions"><button id="backup">Скачать копию JSON</button><button id="csv">Экспорт CSV</button></div><p><label for="restore">Восстановить копию JSON</label><input id="restore" type="file" accept=".json,application/json"></p></details></section>
+<section class="card"><details><summary>Автоматическая копия в Telegram</summary>
+<p class="muted">Подключите свой сервис резервного копирования. После подключения данные операций будут отправляться в Cloudflare для последующей доставки в Telegram.</p>
+<form id="cloudForm"><label for="workerUrl">Адрес Worker</label><input id="workerUrl" type="url" placeholder="https://…workers.dev/backup" required>
+<label for="appKey">Ключ приложения</label><input id="appKey" type="password" autocomplete="off" required>
+<button class="primary full">Подключить и загрузить копию</button></form>
+<p><button id="sendTest" class="full">Отправить копию сейчас</button></p><p id="cloudStatus" class="muted" role="status"></p>
+<button id="disconnect" class="full">Отключить на этом устройстве</button></details></section>
 <p class="muted"><small>Для быстрого ввода назначьте команду iPhone на двойное касание задней панели. Команда открывает эту страницу с данными операции.</small></p>
 <dialog id="modal"><form id="entry"><h2>Новая операция</h2><label for="kind">Тип</label><select id="kind"><option value="expense">Расход</option><option value="income">Доход</option></select><label for="cat">Категория</label><select id="cat"></select><label for="amount">Сумма, ₴</label><input id="amount" type="number" min="0.01" max="1000000000" step="0.01" inputmode="decimal" required><label for="note">Комментарий</label><input id="note" maxlength="150"><div class="actions"><button class="primary">Сохранить</button><button type="button" id="cancel">Закрыть</button></div></form></dialog>
 </main><script>
@@ -18,7 +25,7 @@ const fresh=()=>({initial:0,reserve:0,transactions:[]});let data=fresh();
 function validTx(t){return t&&['expense','income'].includes(t.type)&&Object.hasOwn(categories[t.type],t.category)&&Number.isFinite(t.amount)&&t.amount>0&&t.amount<=1e9&&typeof t.date==='string'&&!Number.isNaN(Date.parse(t.date));}
 function validData(d){return d&&Number.isFinite(d.initial)&&Number.isFinite(d.reserve)&&d.reserve>=0&&Array.isArray(d.transactions)&&d.transactions.every(validTx);}
 try{const saved=JSON.parse(localStorage.getItem(key)||'null');if(validData(saved))data=saved;}catch(e){$('status').textContent='Не удалось прочитать сохранённые данные.';}
-function persist(){try{localStorage.setItem(key,JSON.stringify(data));return true;}catch(e){$('status').textContent='Не удалось сохранить данные в браузере.';return false;}}
+function persist(){try{localStorage.setItem(key,JSON.stringify(data));queueCloud();return true;}catch(e){$('status').textContent='Не удалось сохранить данные в браузере.';return false;}}
 function render(){let balance=data.initial,inc=0,exp=0;const month=new Date().toLocaleDateString('sv-SE').slice(0,7), totals={};
 for(const t of data.transactions){balance+=t.type==='income'?t.amount:-t.amount;if(t.date.slice(0,7)===month){if(t.type==='income')inc+=t.amount;else exp+=t.amount;const k=t.type+':'+t.category;totals[k]=(totals[k]||0)+t.amount;}}
 $('balance').textContent=money(balance);$('free').textContent=money(balance-data.reserve);$('income').textContent=money(inc);$('expense').textContent=money(exp);$('initial').value=data.initial;$('reserve').value=data.reserve;
@@ -36,6 +43,33 @@ $('backup').onclick=()=>download('finances-backup.json',JSON.stringify(data,null
 $('shareBackup').onclick=async()=>{const content=JSON.stringify(data,null,2);const name='finances-backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';const file=new File([content],name,{type:'application/json'});if(!navigator.share||!navigator.canShare||!navigator.canShare({files:[file]})){$('shareHint').textContent='Этот браузер не поддерживает отправку файла. Скачайте копию JSON и отправьте её из приложения «Файлы» в Telegram → Избранное.';return;}try{await navigator.share({files:[file],title:'Копия финансов'});$('shareHint').textContent='Меню отправки закрыто. Проверьте, что файл появился в Избранном Telegram.';}catch(e){$('shareHint').textContent=e.name==='AbortError'?'Отправка отменена.':'Не удалось открыть меню отправки. Скачайте копию JSON.';}};
 $('csv').onclick=()=>{const quote=s=>'"'+String(s).replace(/"/g,'""')+'"';const rows=[['Дата','Тип','Категория','Сумма','Комментарий'],...data.transactions.map(t=>[t.date,t.type,categories[t.type][t.category],t.amount,t.note||''])];download('finances.csv','\uFEFF'+rows.map(r=>r.map(quote).join(',')).join('\n'),'text/csv;charset=utf-8');};
 $('restore').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!validData(d))throw Error();if(confirm('Заменить текущие данные данными из копии?')){const old=data;data=d;if(!persist())data=old;else{render();$('status').textContent='Копия восстановлена.';}}}catch(e){$('status').textContent='Неверный файл копии.';}finally{$('restore').value='';}};
+const cloudKey='finances-cloud-v1';let cloud=null,cloudQueue=Promise.resolve(),revision=0;
+try{cloud=JSON.parse(localStorage.getItem(cloudKey)||'null');}catch{}
+function cloudState(){try{if(cloud)localStorage.setItem(cloudKey,JSON.stringify(cloud));else localStorage.removeItem(cloudKey);}catch{}}
+function queueCloud(sendNow=false){
+  if(!cloud)return Promise.resolve();
+  const config=cloud,version=++revision,snapshot=JSON.stringify(data);
+  config.pending=true;cloudState();
+  cloudQueue=cloudQueue.catch(()=>{}).then(async()=>{
+    if(cloud!==config)return;
+    try{
+      const r=await fetch(config.url,{method:sendNow?'POST':'PUT',headers:{'Content-Type':'application/json',Authorization:'Bearer '+config.key},body:snapshot});
+      if(!r.ok)throw Error();
+      if(version===revision){config.pending=false;cloudState();$('cloudStatus').textContent=sendNow?'Копия отправлена в Telegram.':'Копия обновлена в Cloudflare.';}
+    }catch{if(version===revision)$('cloudStatus').textContent='Копия пока не обновлена. Повторим при следующем открытии сайта или изменении данных.';}
+  });
+  return cloudQueue;
+}
+$('cloudForm').onsubmit=e=>{
+  e.preventDefault();let url;try{url=new URL($('workerUrl').value);}catch{return;}
+  if(url.protocol!=='https:'||url.pathname!=='/backup'||url.search||url.hash){$('cloudStatus').textContent='Укажите HTTPS-адрес с окончанием /backup.';return;}
+  if(!confirm('Передать текущие операции на указанный сервер Cloudflare?'))return;
+  cloud={url:url.href,key:$('appKey').value.trim(),pending:true};cloudState();queueCloud();
+};
+$('sendTest').onclick=()=>{if(!cloud){$('cloudStatus').textContent='Сначала подключите Worker.';return;}queueCloud(true);};
+$('disconnect').onclick=()=>{cloud=null;revision++;cloudState();$('appKey').value='';$('workerUrl').value='';$('cloudStatus').textContent='Подключение удалено с этого устройства. Копия на сервере остаётся.';};
+if(cloud){$('workerUrl').value=cloud.url;$('appKey').value=cloud.key;$('cloudStatus').textContent=cloud.pending?'Ожидает отправки.':'Подключено.';if(cloud.pending)queueCloud();}
+window.addEventListener('online',()=>{if(cloud?.pending)queueCloud();});
 function quickAdd(){if(!location.hash.startsWith('#add?'))return;const p=new URLSearchParams(location.hash.slice(5));const rawType=p.get('type');const type=({'Расход':'expense','Доход':'income'})[rawType]||rawType;const rawCat=p.get('category');const category=Object.keys(categories[type]||{}).find(id=>id===rawCat||categories[type][id]===rawCat);const t={type,category,amount:Number(p.get('amount')),note:'',date:new Date().toISOString()};
 if(add(t)){history.replaceState(null,'',location.pathname+location.search);}else{$('status').textContent='Проверьте тип, категорию и сумму в команде.';}}
 render();quickAdd();window.addEventListener('hashchange',quickAdd);
