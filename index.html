@@ -14,10 +14,11 @@
 <label for="appKey">Ключ приложения</label><input id="appKey" type="password" autocomplete="off" required>
 <button class="primary full">Подключить и загрузить копию</button></form>
 <p><button id="sendTest" class="full">Отправить копию сейчас</button></p><p id="cloudStatus" class="muted" role="status"></p>
+<button id="showQr" class="full">Подключить iPhone по QR</button><div id="qrArea" hidden><p class="muted">Отсканируйте код камерой iPhone. Код содержит ключ подключения. Показывайте его только себе.</p><div id="qrImage" style="background:white;max-width:340px;padding:12px;margin:auto"></div><button id="hideQr" class="full">Скрыть код</button></div>
 <button id="disconnect" class="full">Отключить на этом устройстве</button></details></section>
 <p class="muted"><small>Для быстрого ввода назначьте команду iPhone на двойное касание задней панели. Команда открывает эту страницу с данными операции.</small></p>
 <dialog id="modal"><form id="entry"><h2>Новая операция</h2><label for="kind">Тип</label><select id="kind"><option value="expense">Расход</option><option value="income">Доход</option></select><label for="cat">Категория</label><select id="cat"></select><label for="amount">Сумма, ₴</label><input id="amount" type="number" min="0.01" max="1000000000" step="0.01" inputmode="decimal" required><label for="note">Комментарий</label><input id="note" maxlength="150"><div class="actions"><button class="primary">Сохранить</button><button type="button" id="cancel">Закрыть</button></div></form></dialog>
-</main><script>
+</main><script src="qrcode.js"></script><script>
 'use strict';
 const categories={expense:{fuel:'Бензин / Авто',partner:'Девушка',groceries:'Продукты',credit:'Кредитка Mono',installment:'Рассрочка Mono',university:'Универ',utilities:'Коммуналка',other:'Другое'},income:{work:'Основная работа',pension:'Пенсия',rides:'Попутка',salary:'Официальная ЗП',other:'Другое'}};
 const key='my-finances-v2', $=id=>document.getElementById(id), money=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₴';
@@ -68,6 +69,18 @@ $('cloudForm').onsubmit=e=>{
 };
 $('sendTest').onclick=()=>{if(!cloud){$('cloudStatus').textContent='Сначала подключите Worker.';return;}queueCloud(true);};
 $('disconnect').onclick=()=>{cloud=null;revision++;cloudState();$('appKey').value='';$('workerUrl').value='';$('cloudStatus').textContent='Подключение удалено с этого устройства. Копия на сервере остаётся.';};
+$('showQr').onclick=()=>{if(!cloud){$('cloudStatus').textContent='Сначала подключите сервис.';return;}try{const payload=btoa(JSON.stringify({url:cloud.url,key:cloud.key})).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');const url=location.origin+location.pathname+'#connect='+payload;const qr=qrcode(0,'M');qr.addData(url,'Byte');qr.make();$('qrImage').innerHTML=qr.createSvgTag(4,16,'Код подключения');$('qrArea').hidden=false;}catch{$('cloudStatus').textContent='Не удалось создать QR-код.';}};
+$('hideQr').onclick=()=>{$('qrArea').hidden=true;$('qrImage').replaceChildren();};
+if(location.hash.startsWith('#connect=')){
+  const encoded=location.hash.slice(9).replace(/-/g,'+').replace(/_/g,'/');
+  history.replaceState(null,'',location.pathname+location.search);
+  try{const c=JSON.parse(atob(encoded));const u=new URL(c.url);
+    if(u.origin!=='https://my-finances-backup.stasko-27-01-2005.workers.dev'||u.pathname!=='/backup'||typeof c.key!=='string'||!c.key)throw Error();
+    if(confirm('Подключить автоматические копии? Текущие операции будут переданы в ваш Cloudflare.')){
+      cloud={url:u.href,key:c.key,pending:true};cloudState();queueCloud();
+    }
+  }catch{$('cloudStatus').textContent='Неверный код подключения.';}
+}
 if(cloud){$('workerUrl').value=cloud.url;$('appKey').value=cloud.key;$('cloudStatus').textContent=cloud.pending?'Ожидает отправки.':'Подключено.';if(cloud.pending)queueCloud();}
 window.addEventListener('online',()=>{if(cloud?.pending)queueCloud();});
 function quickAdd(){if(!location.hash.startsWith('#add?'))return;const p=new URLSearchParams(location.hash.slice(5));const rawType=p.get('type');const type=({'Расход':'expense','Доход':'income'})[rawType]||rawType;const rawCat=p.get('category');const category=Object.keys(categories[type]||{}).find(id=>id===rawCat||categories[type][id]===rawCat);const t={type,category,amount:Number(p.get('amount')),note:'',date:new Date().toISOString()};
