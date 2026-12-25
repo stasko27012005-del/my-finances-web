@@ -2,6 +2,7 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Мои финансы</title>
 <style>
 :root{color-scheme:dark;--bg:#0b0e14;--card:#151b26;--line:#303a4c;--text:#f3f6fb;--muted:#a3afc4;--blue:#548cff;--green:#57d899;--red:#ff8c8c}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom))}main{max-width:600px;margin:auto}h1{font-size:27px;margin:20px 0 12px}h2{font-size:19px;margin:0 0 12px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}.muted,small{color:var(--muted)}.balance{font-size:36px;font-weight:700;margin:6px 0}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}.pos{color:var(--green)}.neg{color:var(--red)}button,input,select{font:inherit;border-radius:12px;padding:12px;border:1px solid var(--line);background:#20293a;color:var(--text)}button{cursor:pointer;font-weight:600}button.primary{background:var(--blue);color:white;border:0}input,select{width:100%;margin:5px 0 12px}label{font-size:14px;color:var(--muted)}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions>*{flex:1}.full{width:100%}dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:20px;width:min(94vw,440px);padding:20px}dialog::backdrop{background:#000a}#status{padding:10px 0;color:var(--green)}details summary{cursor:pointer;font-weight:600} .danger{color:var(--red)}
+#qrImage svg{display:block;width:100%;height:auto}
 </style></head><body><main>
 <h1>Мои финансы</h1><div class="card"><div class="muted">Текущий баланс</div><div id="balance" class="balance">0 ₴</div><div class="row"><span>Свободный остаток</span><strong id="free">0 ₴</strong></div><div id="status" role="status" aria-live="polite"></div></div>
 <button class="primary full" id="add">+ Записать операцию</button>
@@ -14,7 +15,7 @@
 <label for="appKey">Ключ приложения</label><input id="appKey" type="password" autocomplete="off" required>
 <button class="primary full">Подключить и загрузить копию</button></form>
 <p><button id="sendTest" class="full">Отправить копию сейчас</button></p><p id="cloudStatus" class="muted" role="status"></p>
-<button id="showQr" class="full">Подключить iPhone по QR</button><div id="qrArea" hidden><p class="muted">Отсканируйте код камерой iPhone. Код содержит ключ подключения. Показывайте его только себе.</p><div id="qrImage" style="background:white;max-width:340px;padding:12px;margin:auto"></div><button id="hideQr" class="full">Скрыть код</button></div>
+<button id="showQr" class="full">Подключить iPhone по QR</button><div id="qrArea" hidden><p class="muted">Новый код переносит текущие данные и подключение. Отсканируйте его камерой iPhone. Код содержит финансовые данные и ключ. Показывайте его только себе.</p><div id="qrImage" style="background:white;max-width:620px;padding:12px;margin:auto"></div><button id="hideQr" class="full">Скрыть код</button></div>
 <button id="disconnect" class="full">Отключить на этом устройстве</button></details></section>
 <p class="muted"><small>Для быстрого ввода назначьте команду iPhone на двойное касание задней панели. Команда открывает эту страницу с данными операции.</small></p>
 <dialog id="modal"><form id="entry"><h2>Новая операция</h2><label for="kind">Тип</label><select id="kind"><option value="expense">Расход</option><option value="income">Доход</option></select><label for="cat">Категория</label><select id="cat"></select><label for="amount">Сумма, ₴</label><input id="amount" type="number" min="0.01" max="1000000000" step="0.01" inputmode="decimal" required><label for="note">Комментарий</label><input id="note" maxlength="150"><div class="actions"><button class="primary">Сохранить</button><button type="button" id="cancel">Закрыть</button></div></form></dialog>
@@ -49,6 +50,10 @@ try{cloud=JSON.parse(localStorage.getItem(cloudKey)||'null');}catch{}
 function cloudState(){try{if(cloud)localStorage.setItem(cloudKey,JSON.stringify(cloud));else localStorage.removeItem(cloudKey);}catch{}}
 function queueCloud(sendNow=false){
   if(!cloud)return Promise.resolve();
+  if(data.initial===0&&data.reserve===0&&!data.transactions.length&&!data.plan){
+    $('cloudStatus').textContent='Пустые данные не отправлены. Сначала восстановите копию JSON или перенесите данные новым QR.';
+    return Promise.resolve();
+  }
   const config=cloud,version=++revision,snapshot=JSON.stringify(data);
   config.pending=true;cloudState();
   cloudQueue=cloudQueue.catch(()=>{}).then(async()=>{
@@ -69,15 +74,23 @@ $('cloudForm').onsubmit=e=>{
 };
 $('sendTest').onclick=()=>{if(!cloud){$('cloudStatus').textContent='Сначала подключите Worker.';return;}queueCloud(true);};
 $('disconnect').onclick=()=>{cloud=null;revision++;cloudState();$('appKey').value='';$('workerUrl').value='';$('cloudStatus').textContent='Подключение удалено с этого устройства. Копия на сервере остаётся.';};
-$('showQr').onclick=()=>{if(!cloud){$('cloudStatus').textContent='Сначала подключите сервис.';return;}try{const payload=btoa(JSON.stringify({url:cloud.url,key:cloud.key})).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');const url=location.origin+location.pathname+'#connect='+payload;const qr=qrcode(0,'M');qr.addData(url,'Byte');qr.make();$('qrImage').innerHTML=qr.createSvgTag(4,16,'Код подключения');$('qrArea').hidden=false;}catch{$('cloudStatus').textContent='Не удалось создать QR-код.';}};
+function encodeTransfer(value){const bytes=new TextEncoder().encode(JSON.stringify(value));let binary='';for(const b of bytes)binary+=String.fromCharCode(b);return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function decodeTransfer(value){const binary=atob(value.replace(/-/g,'+').replace(/_/g,'/'));return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary,c=>c.charCodeAt(0))));}
+$('showQr').onclick=()=>{if(!cloud){$('cloudStatus').textContent='Сначала подключите сервис.';return;}try{const payload=encodeTransfer({url:cloud.url,key:cloud.key,data});const url=location.origin+location.pathname+'#connect='+payload;const qr=qrcode(0,'L');qr.addData(url,'Byte');qr.make();$('qrImage').innerHTML=qr.createSvgTag(5,16,'Код подключения и переноса данных');$('qrArea').hidden=false;$('cloudStatus').textContent='QR содержит текущие данные и ключ. Показывайте его только себе.';}catch{$('cloudStatus').textContent='Данные не поместились в QR. Скачайте копию JSON и восстановите её на iPhone.';}};
 $('hideQr').onclick=()=>{$('qrArea').hidden=true;$('qrImage').replaceChildren();};
 if(location.hash.startsWith('#connect=')){
   const encoded=location.hash.slice(9).replace(/-/g,'+').replace(/_/g,'/');
   history.replaceState(null,'',location.pathname+location.search);
-  try{const c=JSON.parse(atob(encoded));const u=new URL(c.url);
+  try{const c=decodeTransfer(encoded);const u=new URL(c.url);
     if(u.origin!=='https://my-finances-backup.stasko-27-01-2005.workers.dev'||u.pathname!=='/backup'||typeof c.key!=='string'||!c.key)throw Error();
-    if(confirm('Подключить автоматические копии? Текущие операции будут переданы в ваш Cloudflare.')){
-      cloud={url:u.href,key:c.key,pending:true};cloudState();queueCloud();
+    if(c.data && !validData(c.data))throw Error();
+    const hasLocal=data.initial!==0||data.reserve!==0||data.transactions.length>0||!!data.plan;
+    const prompt=c.data?(hasLocal?'Заменить данные этого браузера копией из QR и подключить автоматические копии?':'Восстановить данные из QR и подключить автоматические копии?'):'Этот старый QR содержит только подключение. Подключить без отправки данных?';
+    if(confirm(prompt)){
+      if(c.data){const old=data;data=c.data;try{localStorage.setItem(key,JSON.stringify(data));}catch(e){data=old;throw e;}render();}
+      cloud={url:u.href,key:c.key,pending:!!c.data};cloudState();
+      if(c.data){queueCloud();$('status').textContent='Данные из QR восстановлены.';}
+      else{$('cloudStatus').textContent='Подключено. Для переноса данных создайте новый QR на компьютере.';}
     }
   }catch{$('cloudStatus').textContent='Неверный код подключения.';}
 }
